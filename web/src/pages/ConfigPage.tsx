@@ -101,13 +101,28 @@ function CategoryIcon({
 /*  Component                                                          */
 /* ------------------------------------------------------------------ */
 
+function buildConfigCategories(
+  schema: Record<string, Record<string, unknown>> | null,
+  categoryOrder: string[],
+): string[] {
+  if (!schema) return [];
+  const allCats = [
+    ...new Set(
+      Object.values(schema).map((s) => String(s.category ?? "general")),
+    ),
+  ];
+  const ordered = categoryOrder.filter((c) => allCats.includes(c));
+  const extra = allCats.filter((c) => !categoryOrder.includes(c)).sort();
+  return [...ordered, ...extra];
+}
+
 export default function ConfigPage() {
   const [config, setConfig] = useState<Record<string, unknown> | null>(null);
   const [schema, setSchema] = useState<Record<
     string,
     Record<string, unknown>
   > | null>(null);
-  const [categoryOrder, setCategoryOrder] = useState<string[]>([]);
+  const [categories, setCategories] = useState<string[]>([]);
   const [defaults, setDefaults] = useState<Record<string, unknown> | null>(
     null,
   );
@@ -169,8 +184,13 @@ export default function ConfigPage() {
     api
       .getSchema()
       .then((resp) => {
-        setSchema(resp.fields as Record<string, Record<string, unknown>>);
-        setCategoryOrder(resp.category_order ?? []);
+        const fields = resp.fields as Record<string, Record<string, unknown>>;
+        const order = resp.category_order ?? [];
+        setSchema(fields);
+        setCategories(buildConfigCategories(fields, order));
+        if (order.length > 0) {
+          setActiveCategory((prev) => prev || order[0]);
+        }
       })
       .catch(() => {});
     api
@@ -183,16 +203,10 @@ export default function ConfigPage() {
       .catch(() => {});
   }, []);
 
-  // Set active category when categories load
-  useEffect(() => {
-    if (categoryOrder.length > 0 && !activeCategory) {
-      setActiveCategory(categoryOrder[0]);
-    }
-  }, [categoryOrder, activeCategory]);
-
-  // Load YAML when switching to YAML mode
-  useEffect(() => {
-    if (yamlMode) {
+  const handleToggleYamlMode = () => {
+    const next = !yamlMode;
+    setYamlMode(next);
+    if (next) {
       setYamlLoading(true);
       api
         .getConfigRaw()
@@ -200,20 +214,7 @@ export default function ConfigPage() {
         .catch(() => showToast(t.config.failedToLoadRaw, "error"))
         .finally(() => setYamlLoading(false));
     }
-  }, [yamlMode]);
-
-  /* ---- Categories ---- */
-  const categories = useMemo(() => {
-    if (!schema) return [];
-    const allCats = [
-      ...new Set(
-        Object.values(schema).map((s) => String(s.category ?? "general")),
-      ),
-    ];
-    const ordered = categoryOrder.filter((c) => allCats.includes(c));
-    const extra = allCats.filter((c) => !categoryOrder.includes(c)).sort();
-    return [...ordered, ...extra];
-  }, [schema, categoryOrder]);
+  };
 
   /* ---- Category field counts ---- */
   const categoryCounts = useMemo(() => {
@@ -476,7 +477,7 @@ export default function ConfigPage() {
           <Button
             size="sm"
             outlined={!yamlMode}
-            onClick={() => setYamlMode(!yamlMode)}
+            onClick={handleToggleYamlMode}
             prefix={yamlMode ? <FormInput /> : <Code />}
           >
             {yamlMode ? t.common.form : "YAML"}

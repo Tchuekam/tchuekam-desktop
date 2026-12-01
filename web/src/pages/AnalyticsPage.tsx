@@ -427,16 +427,23 @@ export default function AnalyticsPage() {
       .catch(() => setShowTokens(false));
   }, []);
 
+  const fetchAnalytics = useCallback((periodDays: number) => {
+    api
+      .getAnalytics(periodDays)
+      .then((resp) => {
+        setError(null);
+        setData(resp);
+      })
+      .catch((err) => setError(String(err)))
+      .finally(() => setLoading(false));
+  }, []);
+
   const load = useCallback(() => {
     if (!showTokens) return;
     setLoading(true);
     setError(null);
-    api
-      .getAnalytics(days)
-      .then(setData)
-      .catch((err) => setError(String(err)))
-      .finally(() => setLoading(false));
-  }, [days, showTokens]);
+    fetchAnalytics(days);
+  }, [days, fetchAnalytics, showTokens]);
 
   useLayoutEffect(() => {
     // Period selector + refresh both live in afterTitle so the controls
@@ -452,7 +459,11 @@ export default function AnalyticsPage() {
               type="button"
               size="sm"
               outlined={days !== p.days}
-              onClick={() => setDays(p.days)}
+              onClick={() => {
+                setDays(p.days);
+                setLoading(true);
+                setError(null);
+              }}
             >
               {p.label}
             </Button>
@@ -479,8 +490,9 @@ export default function AnalyticsPage() {
   }, [days, loading, load, setAfterTitle, setEnd, t.common.refresh, showTokens]);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    if (!showTokens) return;
+    fetchAnalytics(days);
+  }, [days, fetchAnalytics, showTokens]);
 
   return (
     <div className="flex flex-col gap-6">

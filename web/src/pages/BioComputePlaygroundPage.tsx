@@ -24,6 +24,15 @@ interface BenchmarkItem {
   power_est: string;
 }
 
+interface BioComputeResult {
+  prediction?: string;
+  confidence?: number | string;
+  processing_time_s?: number | string;
+  neural_raster?: RasterSpike[];
+  benchmark?: BenchmarkItem[];
+  tchuekam_analysis?: string;
+}
+
 export default function BioComputePlaygroundPage() {
   const [selectedBackend, setSelectedBackend] = useState<string>("biocompute_simulator");
   const [selectedTask, setSelectedTask] = useState<string>("Image Classification");
@@ -32,7 +41,7 @@ export default function BioComputePlaygroundPage() {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<any>(null);
+  const [result, setResult] = useState<BioComputeResult | null>(null);
 
   useEffect(() => {
     return () => {
@@ -378,7 +387,7 @@ export default function BioComputePlaygroundPage() {
 }
 
 // Icon helper
-function BarChart3(props: any) {
+function BarChart3(props: React.SVGProps<SVGSVGElement>) {
   return (
     <svg {...props} fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2">
       <path d="M3 3v18h18" />

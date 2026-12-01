@@ -806,20 +806,25 @@ export default function ModelsPage() {
       });
   }, []);
 
-  const load = useCallback(() => {
-    setLoading(true);
-    setError(null);
+  const fetchModels = useCallback((periodDays: number) => {
     Promise.all([
-      api.getModelsAnalytics(days),
+      api.getModelsAnalytics(periodDays),
       api.getAuxiliaryModels().catch(() => null),
     ])
       .then(([models, auxData]) => {
+        setError(null);
         setData(models);
         setAux(auxData);
       })
       .catch((err) => setError(String(err)))
       .finally(() => setLoading(false));
-  }, [days]);
+  }, []);
+
+  const load = useCallback(() => {
+    setLoading(true);
+    setError(null);
+    fetchModels(days);
+  }, [days, fetchModels]);
 
   const onAssigned = useCallback(() => {
     // Reload aux state after any assignment change.
@@ -843,7 +848,11 @@ export default function ModelsPage() {
             type="button"
             size="sm"
             outlined={days !== p.days}
-            onClick={() => setDays(p.days)}
+            onClick={() => {
+              setDays(p.days);
+              setLoading(true);
+              setError(null);
+            }}
             className="uppercase"
           >
             {p.label}
@@ -870,8 +879,8 @@ export default function ModelsPage() {
   }, [days, loading, load, setAfterTitle, setEnd, t.common.refresh]);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    fetchModels(days);
+  }, [days, fetchModels]);
 
   return (
     <div className="flex min-w-0 max-w-full flex-col gap-6">

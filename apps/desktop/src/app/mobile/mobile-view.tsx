@@ -103,13 +103,15 @@ export function MobileView() {
   }, [downloadApkUrl])
   const qrMatrix = useMemo(() => generateQrMatrix(qrTargetUrl), [qrTargetUrl])
 
+  const mobileStandaloneHref = `${webConfig.basePath}/#/mobile`
+
   const handleDownloadClick = () => {
     triggerHaptic('success')
   }
 
   const handleCopyLink = () => {
     triggerHaptic('tap')
-    void navigator.clipboard.writeText(window.location.origin + '/#/mobile')
+    void navigator.clipboard.writeText(`${window.location.origin}${mobileStandaloneHref}`)
     setCopiedLink(true)
     setTimeout(() => setCopiedLink(false), 2000)
   }
@@ -261,7 +263,7 @@ export function MobileView() {
                   size="sm"
                   variant="ghost"
                 >
-                  <a href="/#/mobile" rel="noopener noreferrer" target="_blank">
+                  <a href={mobileStandaloneHref} rel="noopener noreferrer" target="_blank">
                     <span>Open Standalone</span>
                     <IconExternalLink className="size-3.5" />
                   </a>

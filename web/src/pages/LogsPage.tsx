@@ -62,18 +62,17 @@ export default function LogsPage() {
   const [lineCount, setLineCount] = useState<(typeof LINE_COUNTS)[number]>(100);
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [lines, setLines] = useState<string[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const { t } = useI18n();
   const { setAfterTitle, setEnd } = usePageHeader();
 
-  const fetchLogs = useCallback(() => {
-    setLoading(true);
-    setError(null);
+  const loadLogs = useCallback(() => {
     api
       .getLogs({ file, lines: lineCount, level, component })
       .then((resp) => {
+        setError(null);
         setLines(resp.lines);
         setTimeout(() => {
           if (scrollRef.current) {
@@ -84,6 +83,33 @@ export default function LogsPage() {
       .catch((err) => setError(String(err)))
       .finally(() => setLoading(false));
   }, [file, lineCount, level, component]);
+
+  const fetchLogs = useCallback(() => {
+    setLoading(true);
+    setError(null);
+    loadLogs();
+  }, [loadLogs]);
+
+  const changeFile = (nextFile: (typeof FILES)[number]) => {
+    setLoading(true);
+    setError(null);
+    setFile(nextFile);
+  };
+  const changeLevel = (nextLevel: (typeof LEVELS)[number]) => {
+    setLoading(true);
+    setError(null);
+    setLevel(nextLevel);
+  };
+  const changeComponent = (nextComponent: (typeof COMPONENTS)[number]) => {
+    setLoading(true);
+    setError(null);
+    setComponent(nextComponent);
+  };
+  const changeLineCount = (nextLineCount: (typeof LINE_COUNTS)[number]) => {
+    setLoading(true);
+    setError(null);
+    setLineCount(nextLineCount);
+  };
 
   useLayoutEffect(() => {
     setAfterTitle(
@@ -144,8 +170,8 @@ export default function LogsPage() {
   ]);
 
   useEffect(() => {
-    fetchLogs();
-  }, [fetchLogs]);
+    loadLogs();
+  }, [loadLogs]);
 
   useEffect(() => {
     if (!autoRefresh) return;
@@ -165,7 +191,7 @@ export default function LogsPage() {
           <Segmented
             className={segmentedClass}
             value={file}
-            onChange={setFile}
+            onChange={changeFile}
             options={toSegmentOptions(FILES)}
           />
         </FilterGroup>
@@ -174,7 +200,7 @@ export default function LogsPage() {
           <Segmented
             className={segmentedClass}
             value={level}
-            onChange={setLevel}
+            onChange={changeLevel}
             options={toSegmentOptions(LEVELS)}
           />
         </FilterGroup>
@@ -183,7 +209,7 @@ export default function LogsPage() {
           <Segmented
             className={segmentedClass}
             value={component}
-            onChange={setComponent}
+            onChange={changeComponent}
             options={toSegmentOptions(COMPONENTS)}
           />
         </FilterGroup>
@@ -193,7 +219,7 @@ export default function LogsPage() {
             className={segmentedClass}
             value={String(lineCount)}
             onChange={(v) =>
-              setLineCount(Number(v) as (typeof LINE_COUNTS)[number])
+              changeLineCount(Number(v) as (typeof LINE_COUNTS)[number])
             }
             options={LINE_COUNTS.map((n) => ({
               value: String(n),

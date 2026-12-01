@@ -74,8 +74,9 @@ export function getMuapiFetchOptions(extraHeaders: Record<string, string> = {}):
   }
 
   const rawKey = headers['x-api-key'] ?? headers['X-Api-Key']
+  const viaHttpProxy = typeof window !== 'undefined' && window.location?.protocol?.startsWith('http')
 
-  if (!rawKey || rawKey === 'server-configured') {
+  if (!rawKey || (rawKey === 'server-configured' && !viaHttpProxy)) {
     delete headers['x-api-key']
     delete headers['X-Api-Key']
   }

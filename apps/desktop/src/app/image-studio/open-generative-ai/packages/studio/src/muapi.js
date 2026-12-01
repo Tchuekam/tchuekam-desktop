@@ -13,12 +13,26 @@ const BASE_URL = (typeof window !== 'undefined' && window.location?.protocol?.st
 const PROXY_WF_BASE = `${_PROXY_BASE}/workflow`;
 
 function muapiFetch(url, options = {}) {
-    const extraHeaders = options.headers && !(options.headers instanceof Headers) ? options.headers : {};
+    const isHeadersInstance = options.headers instanceof Headers;
+    const extraHeaders = options.headers && !isHeadersInstance ? options.headers : {};
     const proxyOpts = getMuapiFetchOptions(extraHeaders);
-    return muapiFetch(url, {
+    let headers = proxyOpts.headers;
+    if (isHeadersInstance) {
+        const merged = new Headers(options.headers);
+        for (const [k, v] of Object.entries(proxyOpts.headers)) {
+            if (!merged.has(k)) merged.set(k, v);
+        }
+        const rawKey = merged.get('x-api-key');
+        const viaHttpProxy = typeof window !== 'undefined' && window.location?.protocol?.startsWith('http');
+        if (!rawKey || (rawKey === 'server-configured' && !viaHttpProxy)) {
+            merged.delete('x-api-key');
+        }
+        headers = merged;
+    }
+    return fetch(url, {
         ...options,
         credentials: options.credentials || proxyOpts.credentials,
-        headers: options.headers instanceof Headers ? options.headers : proxyOpts.headers,
+        headers,
     });
 }
 

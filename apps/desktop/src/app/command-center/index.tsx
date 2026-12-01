@@ -325,7 +325,11 @@ export function CommandCenterView({
       }
     } catch (error) {
       if (usageRequestRef.current === requestId) {
-        setUsageError(error instanceof Error ? error.message : String(error))
+        const message = error instanceof Error ? error.message : String(error)
+
+        setUsageError(
+          /^403\b/.test(message) ? 'Usage analytics are disabled in public demo mode.' : message
+        )
       }
     } finally {
       if (usageRequestRef.current === requestId) {

@@ -32,6 +32,7 @@ interface InjectedDashboardGlobals {
   __HERMES_SESSION_TOKEN__?: string
   __HERMES_BASE_PATH__?: string
   __HERMES_AUTH_REQUIRED__?: boolean
+  __HERMES_PUBLIC_DEMO__?: boolean
 }
 
 function injected(): InjectedDashboardGlobals {
@@ -113,7 +114,7 @@ export const webConfig = {
    * browser. On by default for the web build: a public deployment is shared
    * infrastructure, and those screens act on the server, not on the visitor.
    */
-  demo: envFlag(env.VITE_HERMES_DEMO, true)
+  demo: envFlag(env.VITE_HERMES_DEMO, true) || injected().__HERMES_PUBLIC_DEMO__ === true
 }
 
 /** True when a host-management surface should be hidden from this build. */

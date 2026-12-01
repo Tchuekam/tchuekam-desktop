@@ -397,6 +397,12 @@ export function ArtifactsView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
 
       setArtifacts(nextArtifacts.sort((a, b) => b.timestamp - a.timestamp))
     } catch (err) {
+      if (err instanceof Error && /^403\b/.test(err.message)) {
+        setArtifacts([])
+
+        return
+      }
+
       notifyError(err, 'Artifacts failed to load')
       setArtifacts([])
     } finally {

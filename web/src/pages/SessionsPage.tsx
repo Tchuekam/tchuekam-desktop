@@ -284,8 +284,8 @@ function SessionRow({
   resumeInChatEnabled,
 }: SessionRowProps) {
   const [messages, setMessages] = useState<SessionMessage[] | null>(null);
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const loading = isExpanded && messages === null && error === null;
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState(session.title ?? "");
   const [renameSaving, setRenameSaving] = useState(false);
@@ -293,15 +293,20 @@ function SessionRow({
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (isExpanded && messages === null && !loading) {
-      setLoading(true);
-      api
-        .getSessionMessages(session.id)
-        .then((resp) => setMessages(resp.messages))
-        .catch((err) => setError(String(err)))
-        .finally(() => setLoading(false));
-    }
-  }, [isExpanded, session.id, messages, loading]);
+    if (!isExpanded || messages !== null || error !== null) return;
+    let cancelled = false;
+    api
+      .getSessionMessages(session.id)
+      .then((resp) => {
+        if (!cancelled) setMessages(resp.messages);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(String(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isExpanded, session.id, messages, error]);
 
   const sourceInfo = (session.source
     ? SOURCE_CONFIG[session.source]
@@ -704,8 +709,7 @@ export default function SessionsPage() {
     };
   }, [setEnd]);
 
-  const loadSessions = useCallback((p: number) => {
-    setLoading(true);
+  const fetchSessions = useCallback((p: number) => {
     api
       .getSessions(PAGE_SIZE, p * PAGE_SIZE)
       .then((resp) => {
@@ -715,6 +719,14 @@ export default function SessionsPage() {
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
+
+  const loadSessions = useCallback(
+    (p: number) => {
+      setLoading(true);
+      fetchSessions(p);
+    },
+    [fetchSessions],
+  );
 
   const loadStats = useCallback(() => {
     api
@@ -728,9 +740,9 @@ export default function SessionsPage() {
   }, [loadStats]);
 
   useEffect(() => {
-    loadSessions(page);
+    fetchSessions(page);
     refreshEmptyCount();
-  }, [loadSessions, page, refreshEmptyCount]);
+  }, [fetchSessions, page, refreshEmptyCount]);
 
   useEffect(() => {
     const loadOverview = () => {
@@ -763,6 +775,7 @@ export default function SessionsPage() {
   // re-render it warns about.
   const goToPage = useCallback(
     (p: number) => {
+      setLoading(true);
       setPage(p);
       clearSelection();
     },
@@ -772,6 +785,13 @@ export default function SessionsPage() {
     (value: string) => {
       setSearch(value);
       clearSelection();
+      if (!value.trim()) {
+        setSearchResults(null);
+        setSearching(false);
+      } else {
+        setSearching(true);
+        setView("list");
+      }
     },
     [clearSelection],
   );
@@ -788,12 +808,9 @@ export default function SessionsPage() {
     if (debounceRef.current) clearTimeout(debounceRef.current);
 
     if (!search.trim()) {
-      setSearchResults(null);
-      setSearching(false);
       return;
     }
 
-    setSearching(true);
     debounceRef.current = setTimeout(() => {
       api
         .searchSessions(search.trim())
@@ -1078,10 +1095,6 @@ export default function SessionsPage() {
     platformEntries.length > 0 || recentSessions.length > 0;
   const showList = view === "list" || isSearching || !showOverviewTab;
   const showPagination = showList && !searchResults && total > PAGE_SIZE;
-
-  useEffect(() => {
-    if (isSearching) setView("list");
-  }, [isSearching]);
 
   const alerts: { message: string; detail?: string }[] = [];
   if (status) {

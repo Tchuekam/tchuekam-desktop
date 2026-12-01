@@ -58,7 +58,8 @@ import { Typography } from "@nous-research/ui/ui/components/typography/index";
 import { cn } from "@/lib/utils";
 import { Backdrop } from "@/components/Backdrop";
 import { SidebarFooter } from "@/components/SidebarFooter";
-import { SidebarStatusStrip, gatewayLine } from "@/components/SidebarStatusStrip";
+import { SidebarStatusStrip } from "@/components/SidebarStatusStrip";
+import { gatewayLine } from "@/lib/gatewayLine";
 import { useBelowBreakpoint } from "@nous-research/ui/hooks/use-below-breakpoint";
 import { useSidebarStatus } from "@/hooks/useSidebarStatus";
 import { AuthWidget } from "@/components/AuthWidget";
@@ -781,6 +782,30 @@ export default function App() {
   );
 }
 
+interface TooltipPosition {
+  top: number;
+  left: number;
+  isWarm: boolean;
+}
+
+function measureSidebarTooltip(
+  anchor: HTMLElement | null,
+  warmRef: TooltipWarmRef,
+): TooltipPosition | null {
+  if (!anchor) return null;
+  const rect = anchor.getBoundingClientRect();
+  const sidebar = document.getElementById("app-sidebar");
+  const sidebarRight = sidebar?.getBoundingClientRect().right ?? rect.right;
+  const now = Date.now();
+  const isWarm = now - warmRef.current < 300;
+  warmRef.current = now;
+  return {
+    top: rect.top + rect.height / 2,
+    left: sidebarRight + 8,
+    isWarm,
+  };
+}
+
 function SidebarNavLink({
   closeMobile,
   collapsed,
@@ -790,7 +815,13 @@ function SidebarNavLink({
 }: SidebarNavLinkProps) {
   const { path, label, labelKey, icon: Icon } = item;
   const liRef = useRef<HTMLLIElement>(null);
-  const [hovered, setHovered] = useState(false);
+  const [tooltip, setTooltip] = useState<TooltipPosition | null>(null);
+  const showTooltip = () =>
+    setTooltip(measureSidebarTooltip(liRef.current, tooltipWarmRef));
+  const hideTooltip = () => {
+    tooltipWarmRef.current = Date.now();
+    setTooltip(null);
+  };
 
   const navLabel = labelKey
     ? ((t.app.nav as Record<string, string>)[labelKey] ?? label)
@@ -799,16 +830,16 @@ function SidebarNavLink({
   return (
     <li
       ref={liRef}
-      onMouseEnter={collapsed ? () => setHovered(true) : undefined}
-      onMouseLeave={collapsed ? () => setHovered(false) : undefined}
+      onMouseEnter={collapsed ? showTooltip : undefined}
+      onMouseLeave={collapsed ? hideTooltip : undefined}
     >
       <NavLink
         to={path}
         end={path === "/sessions"}
         onClick={closeMobile}
         aria-label={collapsed ? navLabel : undefined}
-        onFocus={collapsed ? () => setHovered(true) : undefined}
-        onBlur={collapsed ? () => setHovered(false) : undefined}
+        onFocus={collapsed ? showTooltip : undefined}
+        onBlur={collapsed ? hideTooltip : undefined}
         className={({ isActive }) =>
           cn(
             "group/nav relative flex items-center gap-3",
@@ -854,8 +885,14 @@ function SidebarNavLink({
         )}
       </NavLink>
 
-      {collapsed && hovered && liRef.current && (
-        <SidebarTooltip anchor={liRef.current} label={navLabel} warmRef={tooltipWarmRef} />
+      {collapsed && tooltip && (
+        <SidebarTooltip
+          top={tooltip.top}
+          left={tooltip.left}
+          isWarm={tooltip.isWarm}
+          label={navLabel}
+          warmRef={tooltipWarmRef}
+        />
       )}
     </li>
   );
@@ -949,23 +986,29 @@ function SystemActionButton({
 }: SystemActionButtonProps) {
   const { icon: Icon, label, runningLabel, spin } = item;
   const liRef = useRef<HTMLLIElement>(null);
-  const [hovered, setHovered] = useState(false);
+  const [tooltip, setTooltip] = useState<TooltipPosition | null>(null);
+  const showTooltip = () =>
+    setTooltip(measureSidebarTooltip(liRef.current, tooltipWarmRef));
+  const hideTooltip = () => {
+    tooltipWarmRef.current = Date.now();
+    setTooltip(null);
+  };
   const busy = isPending || isActionRunning;
   const displayLabel = isActionRunning ? runningLabel : label;
 
   return (
     <li
       ref={liRef}
-      onMouseEnter={collapsed ? () => setHovered(true) : undefined}
-      onMouseLeave={collapsed ? () => setHovered(false) : undefined}
+      onMouseEnter={collapsed ? showTooltip : undefined}
+      onMouseLeave={collapsed ? hideTooltip : undefined}
     >
       <button
         onClick={onClick}
         disabled={disabled}
         aria-busy={busy}
         aria-label={collapsed ? displayLabel : undefined}
-        onFocus={collapsed ? () => setHovered(true) : undefined}
-        onBlur={collapsed ? () => setHovered(false) : undefined}
+        onFocus={collapsed ? showTooltip : undefined}
+        onBlur={collapsed ? hideTooltip : undefined}
         type="button"
         className={cn(
           "group/action relative flex w-full items-center gap-3",
@@ -1013,8 +1056,14 @@ function SystemActionButton({
         )}
       </button>
 
-      {collapsed && hovered && liRef.current && (
-        <SidebarTooltip anchor={liRef.current} label={displayLabel} warmRef={tooltipWarmRef} />
+      {collapsed && tooltip && (
+        <SidebarTooltip
+          top={tooltip.top}
+          left={tooltip.left}
+          isWarm={tooltip.isWarm}
+          label={displayLabel}
+          warmRef={tooltipWarmRef}
+        />
       )}
     </li>
   );
@@ -1027,7 +1076,13 @@ function SidebarIconWithTooltip({
   tooltipWarmRef,
 }: SidebarIconWithTooltipProps) {
   const ref = useRef<HTMLDivElement>(null);
-  const [hovered, setHovered] = useState(false);
+  const [tooltip, setTooltip] = useState<TooltipPosition | null>(null);
+  const showTooltip = () =>
+    setTooltip(measureSidebarTooltip(ref.current, tooltipWarmRef));
+  const hideTooltip = () => {
+    tooltipWarmRef.current = Date.now();
+    setTooltip(null);
+  };
 
   return (
     <div
@@ -1036,8 +1091,8 @@ function SidebarIconWithTooltip({
         "relative w-fit",
         collapsed && "group/icon",
       )}
-      onMouseEnter={collapsed ? () => setHovered(true) : undefined}
-      onMouseLeave={collapsed ? () => setHovered(false) : undefined}
+      onMouseEnter={collapsed ? showTooltip : undefined}
+      onMouseLeave={collapsed ? hideTooltip : undefined}
     >
       {children}
 
@@ -1048,8 +1103,14 @@ function SidebarIconWithTooltip({
         />
       )}
 
-      {collapsed && hovered && ref.current && (
-        <SidebarTooltip anchor={ref.current} label={label} warmRef={tooltipWarmRef} />
+      {collapsed && tooltip && (
+        <SidebarTooltip
+          top={tooltip.top}
+          left={tooltip.left}
+          isWarm={tooltip.isWarm}
+          label={label}
+          warmRef={tooltipWarmRef}
+        />
       )}
     </div>
   );
@@ -1058,7 +1119,13 @@ function SidebarIconWithTooltip({
 function GatewayDot({ collapsed, status, tooltipWarmRef }: GatewayDotProps) {
   const { t } = useI18n();
   const ref = useRef<HTMLDivElement>(null);
-  const [hovered, setHovered] = useState(false);
+  const [tooltip, setTooltip] = useState<TooltipPosition | null>(null);
+  const showTooltip = () =>
+    setTooltip(measureSidebarTooltip(ref.current, tooltipWarmRef));
+  const hideTooltip = () => {
+    tooltipWarmRef.current = Date.now();
+    setTooltip(null);
+  };
 
   const toneToColor: Record<string, string> = {
     "text-success": "bg-success",
@@ -1089,30 +1156,30 @@ function GatewayDot({ collapsed, status, tooltipWarmRef }: GatewayDotProps) {
       role="status"
       aria-label={label}
       tabIndex={collapsed ? 0 : -1}
-      onMouseEnter={collapsed ? () => setHovered(true) : undefined}
-      onMouseLeave={collapsed ? () => setHovered(false) : undefined}
-      onFocus={collapsed ? () => setHovered(true) : undefined}
-      onBlur={collapsed ? () => setHovered(false) : undefined}
+      onMouseEnter={collapsed ? showTooltip : undefined}
+      onMouseLeave={collapsed ? hideTooltip : undefined}
+      onFocus={collapsed ? showTooltip : undefined}
+      onBlur={collapsed ? hideTooltip : undefined}
     >
       <span
         aria-hidden
         className={cn("h-1.5 w-1.5 rounded-full", color)}
       />
 
-      {hovered && ref.current && (
-        <SidebarTooltip anchor={ref.current} label={label} warmRef={tooltipWarmRef} />
+      {collapsed && tooltip && (
+        <SidebarTooltip
+          top={tooltip.top}
+          left={tooltip.left}
+          isWarm={tooltip.isWarm}
+          label={label}
+          warmRef={tooltipWarmRef}
+        />
       )}
     </div>
   );
 }
 
-function SidebarTooltip({ anchor, label, warmRef }: SidebarTooltipProps) {
-  const rect = anchor.getBoundingClientRect();
-  const sidebar = document.getElementById("app-sidebar");
-  const sidebarRight = sidebar?.getBoundingClientRect().right ?? rect.right;
-
-  const isWarm = warmRef ? Date.now() - warmRef.current < 300 : false;
-
+function SidebarTooltip({ top, left, isWarm, label, warmRef }: SidebarTooltipProps) {
   useEffect(() => {
     if (warmRef) warmRef.current = Date.now();
     return () => {
@@ -1129,8 +1196,8 @@ function SidebarTooltip({ anchor, label, warmRef }: SidebarTooltipProps) {
         "font-mondwest text-display text-xs tracking-[0.1em] text-midground uppercase",
       )}
       style={{
-        top: rect.top + rect.height / 2,
-        left: sidebarRight + 8,
+        top,
+        left,
         transform: "translateY(-50%)",
         opacity: isWarm ? 1 : undefined,
         animation: isWarm ? "none" : "sidebar-tooltip-in 120ms ease-out",
@@ -1180,7 +1247,9 @@ interface SidebarSystemActionsProps {
 }
 
 interface SidebarTooltipProps {
-  anchor: HTMLElement;
+  top: number;
+  left: number;
+  isWarm: boolean;
   label: string;
   warmRef?: TooltipWarmRef;
 }
