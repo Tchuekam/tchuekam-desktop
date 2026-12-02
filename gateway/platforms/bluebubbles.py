@@ -9,6 +9,7 @@ downloading from PR #4588 (YuhangLin).
 """
 
 import asyncio
+import hmac
 import json
 import logging
 import os
@@ -870,7 +871,19 @@ class BlueBubblesAdapter(BasePlatformAdapter):
             or request.headers.get("x-guid")
             or request.headers.get("x-bluebubbles-guid")
         )
-        if token != self.password:
+        # Fail closed on an unconfigured password BEFORE comparing. An empty
+        # secret must never authenticate anybody: compare_digest("", "") is
+        # True, so folding this into the compare below would turn a
+        # password-less adapter into an open agent-dispatch endpoint.
+        # ``connect()`` refuses to start without a password, but this handler
+        # must not depend on that — the same reasoning as the empty-secret
+        # guard in platforms/webhook.py.
+        if not self.password or not token:
+            return web.json_response({"error": "unauthorized"}, status=401)
+        # Constant-time compare — see wecom_crypto.decrypt for the rationale.
+        # Encoded to bytes because compare_digest raises TypeError on str
+        # inputs that aren't ASCII-only, and the token is attacker-controlled.
+        if not hmac.compare_digest(token.encode("utf-8"), self.password.encode("utf-8")):
             return web.json_response({"error": "unauthorized"}, status=401)
         try:
             raw = await request.read()

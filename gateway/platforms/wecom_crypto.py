@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import os
 import secrets
 import socket
@@ -87,7 +88,19 @@ class WXBizMsgCrypt:
 
     def decrypt(self, msg_signature: str, timestamp: str, nonce: str, encrypt: str) -> bytes:
         expected = _sha1_signature(self.token, timestamp, nonce, encrypt)
-        if expected != msg_signature:
+        # Constant-time compare: this is the only gate on the WeCom callback,
+        # and a successful forgery dispatches an agent run. A plain ``!=`` on
+        # str short-circuits at the first differing byte, which leaks how much
+        # of the digest an attacker has guessed. Matches the comparison used
+        # by every other inbound signature check in gateway/platforms.
+        #
+        # Encoded to bytes because compare_digest raises TypeError on str
+        # inputs that aren't ASCII-only, and msg_signature arrives straight
+        # from an attacker-controlled query parameter — a TypeError here would
+        # surface as a 500 instead of a clean signature rejection.
+        if not hmac.compare_digest(
+            expected.encode("ascii"), (msg_signature or "").encode("utf-8")
+        ):
             raise SignatureError("signature mismatch")
         try:
             cipher_text = base64.b64decode(encrypt)
