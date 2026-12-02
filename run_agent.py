@@ -1501,7 +1501,29 @@ class AIAgent:
             if not self._session_db_created:
                 self._ensure_db_session()
             start_idx = len(conversation_history) if conversation_history else 0
-            flush_from = max(start_idx, self._last_flushed_db_idx)
+            cursor = self._last_flushed_db_idx
+            # Safety net: a cursor beyond the end of ``messages`` is logically
+            # impossible for a monotonically growing history — it means the
+            # list was REPLACED by a shorter one (context compression rotating
+            # the session, a rollback, a /resume swapping in another
+            # transcript) without the cursor being reset. ``range(cursor,
+            # len(messages))`` would then be empty on every future call, so the
+            # session DB silently stops recording while the conversation keeps
+            # going. Treat it as "cursor is meaningless for this list" and fall
+            # back to what the caller considers already-persisted. Six call
+            # sites outside this method assign this attribute, so the guard
+            # lives here rather than relying on each of them.
+            if cursor > len(messages):
+                logger.warning(
+                    "Session DB flush cursor (%d) exceeds message count (%d) — "
+                    "history was replaced without resetting the cursor; "
+                    "resuming writes from index %d to avoid silently dropping "
+                    "the rest of this session.",
+                    cursor, len(messages), start_idx,
+                )
+                cursor = start_idx
+                self._last_flushed_db_idx = start_idx
+            flush_from = max(start_idx, cursor)
             for idx in range(flush_from, len(messages)):
                 msg = messages[idx]
                 role = msg.get("role", "unknown")

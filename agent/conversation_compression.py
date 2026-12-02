@@ -507,6 +507,17 @@ def compress_context(
             agent._session_db.end_session(agent.session_id, "compression")
             old_session_id = agent.session_id
             agent.session_id = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+            # Reset the flush cursor in the SAME step as the id rotation.
+            # ``_flush_messages_to_session_db`` treats this as a high-water
+            # mark into the *current* messages list, and compression hands
+            # back a much shorter list. If the reset happens later in this
+            # block (after create_session / set_session_title / etc.) then any
+            # failure in between leaves the id rotated but the cursor stranded
+            # above len(compressed) — ``range(stale, shorter)`` is empty, so
+            # every later message in the session is silently dropped while the
+            # conversation continues in memory. Rotating the id and resetting
+            # the cursor must therefore be inseparable.
+            agent._last_flushed_db_idx = 0
             try:
                 from gateway.session_context import set_current_session_id
 
@@ -530,8 +541,6 @@ def compress_context(
                 except (ValueError, Exception) as e:
                     logger.debug("Could not propagate title on compression: %s", e)
             agent._session_db.update_system_prompt(agent.session_id, new_system_prompt)
-            # Reset flush cursor — new session starts with no messages written
-            agent._last_flushed_db_idx = 0
         except Exception as e:
             logger.warning("Session DB compression split failed — new session will NOT be indexed: %s", e)
 

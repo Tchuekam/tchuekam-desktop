@@ -105,6 +105,33 @@ _IMAGE_TOKEN_ESTIMATE = 1600
 _IMAGE_CHAR_EQUIVALENT = _IMAGE_TOKEN_ESTIMATE * _CHARS_PER_TOKEN
 _SUMMARY_FAILURE_COOLDOWN_SECONDS = 600
 
+# Hard ceiling for the compression threshold, as a fraction of the real
+# context window. ``MINIMUM_CONTEXT_LENGTH`` (64K) acts as a *floor* on the
+# threshold so large-window models don't compress prematurely, but that floor
+# was applied without any relation to the window itself: a 65,536-token model
+# (the value Hermes' own Ollama guidance recommends, and what `ollama serve`
+# gives with OLLAMA_CONTEXT_LENGTH=65536) got a 64,000-token threshold — 97.7%
+# of its window, leaving 1,536 tokens of headroom. Compression then fires only
+# once the prompt is already at the limit, and a single ordinary tool result
+# (one file read or test-suite log, ~15K tokens) overshoots the window before
+# the next preflight check can run, so the provider rejects the request and
+# the conversation dies. Capping the threshold keeps real headroom between
+# "start compressing" and "request is unsendable".
+#
+# This only binds when 0.75 * window < 64K, i.e. windows under ~85,300 tokens
+# — precisely the broken range. Every window at or above that keeps the exact
+# threshold it had before.
+_THRESHOLD_CEILING_FRACTION = 0.75
+
+# Fraction of the real context window at which overflow counts as imminent.
+# Above this, the anti-thrash backoff in ``should_compress`` yields: a weak
+# compression still beats a request the provider is certain to reject, and the
+# backoff is otherwise a permanent, self-sustaining gate (see the comment in
+# ``should_compress``). Left below 1.0 so there is room for the summary call
+# and the next completion.
+_CRITICAL_CONTEXT_FRACTION = 0.90
+
+
 # Hard ceiling for the deterministic summary-failure handoff.  The fallback is
 # only meant to preserve continuity anchors from the dropped window, not to
 # become another unbounded transcript copy after the LLM summarizer failed.
@@ -113,6 +140,25 @@ _FALLBACK_TURN_MAX_CHARS = 700
 
 
 _PATH_MENTION_RE = re.compile(r"(?:/|~/?|[A-Za-z]:\\)[^\s`'\")\]}<>]+")
+
+
+def _resolve_threshold_tokens(context_length: int, threshold_percent: float) -> int:
+    """Compression threshold for *context_length*, floored and capped.
+
+    Floor (``MINIMUM_CONTEXT_LENGTH``): don't compress prematurely just
+    because the percentage is small on a large window.
+    Ceiling (``_THRESHOLD_CEILING_FRACTION``): always leave headroom between
+    the threshold and the window, so a turn can grow past the trigger without
+    immediately becoming unsendable.
+    """
+    if context_length <= 0:
+        # Degenerate/unknown window — fall back to the bare floor rather than
+        # deriving a zero threshold that would make should_compress() always
+        # fire.
+        return MINIMUM_CONTEXT_LENGTH
+    threshold = max(int(context_length * threshold_percent), MINIMUM_CONTEXT_LENGTH)
+    ceiling = int(context_length * _THRESHOLD_CEILING_FRACTION)
+    return max(min(threshold, ceiling), 1)
 
 
 def _dedupe_append(items: list[str], value: str, *, limit: int) -> None:
@@ -569,9 +615,8 @@ class ContextCompressor(ContextEngine):
         self.provider = provider
         self.api_mode = api_mode
         self.context_length = context_length
-        self.threshold_tokens = max(
-            int(context_length * self.threshold_percent),
-            MINIMUM_CONTEXT_LENGTH,
+        self.threshold_tokens = _resolve_threshold_tokens(
+            context_length, self.threshold_percent,
         )
         # Recalculate token budgets for the new context length so the
         # compressor stays calibrated after a model switch (e.g. 200K → 32K).
@@ -621,10 +666,11 @@ class ContextCompressor(ContextEngine):
         # Floor: never compress below MINIMUM_CONTEXT_LENGTH tokens even if
         # the percentage would suggest a lower value.  This prevents premature
         # compression on large-context models at 50% while keeping the % sane
-        # for models right at the minimum.
-        self.threshold_tokens = max(
-            int(self.context_length * threshold_percent),
-            MINIMUM_CONTEXT_LENGTH,
+        # for models right at the minimum.  Capped relative to the window so
+        # the floor can't push the threshold flush against it — see
+        # ``_resolve_threshold_tokens``.
+        self.threshold_tokens = _resolve_threshold_tokens(
+            self.context_length, threshold_percent,
         )
         self.compression_count = 0
 
@@ -725,18 +771,65 @@ class ContextCompressor(ContextEngine):
         self.last_rough_tokens_when_real_prompt_fit = max(baseline, rough_tokens)
         return True
 
+    @property
+    def critical_tokens(self) -> int:
+        """Prompt size at which overflow is imminent and backoff must yield.
+
+        Always at or above ``threshold_tokens`` — ``threshold_tokens`` carries
+        a ``MINIMUM_CONTEXT_LENGTH`` floor that can sit above 90% of a small
+        model's window.
+        """
+        return max(
+            self.threshold_tokens,
+            int(self.context_length * _CRITICAL_CONTEXT_FRACTION),
+        )
+
     def should_compress(self, prompt_tokens: int = None) -> bool:
         """Check if context exceeds the compression threshold.
 
         Includes anti-thrashing protection: if the last two compressions
         each saved less than 10%, skip compression to avoid infinite loops
         where each pass removes only 1-2 messages.
+
+        That backoff is deliberately bypassed once the prompt is close enough
+        to the real context window that the next request would be rejected —
+        see the comment on the critical-pressure branch below.
         """
         tokens = prompt_tokens if prompt_tokens is not None else self.last_prompt_tokens
         if tokens < self.threshold_tokens:
             return False
-        # Anti-thrashing: back off if recent compressions were ineffective
+
+        # Anti-thrashing: back off if recent compressions were ineffective.
         if self._ineffective_compression_count >= 2:
+            # ...unless overflow is imminent. The backoff exists to stop us
+            # burning auxiliary-LLM calls on passes that free almost nothing,
+            # which is the right trade *while the request still fits*. It is
+            # the wrong trade once the prompt approaches the window: there the
+            # alternatives are "compress and maybe free a little" versus "send
+            # a request the provider is guaranteed to reject", so a weak
+            # compression strictly dominates.
+            #
+            # This matters because the gate is otherwise permanent and
+            # self-sustaining: the counter is only cleared by a compression
+            # that saves >=10% (which this very gate prevents from running),
+            # by on_session_reset() (/new, /reset) or by update_model() — all
+            # human actions. An unattended session (gateway, cron job, kanban
+            # worker) that tripped the gate would never compress again, grow
+            # every turn, and die on a context-length 400 with no way back.
+            if tokens >= self.critical_tokens:
+                if not self.quiet_mode:
+                    logger.warning(
+                        "Compression anti-thrash backoff overridden: prompt "
+                        "~%s tokens is at/above the critical %s of a %s-token "
+                        "window (last %d compressions saved <10%% each). "
+                        "Compressing anyway — an ineffective pass beats a "
+                        "guaranteed context-length rejection.",
+                        f"{tokens:,}",
+                        f"{self.critical_tokens:,}",
+                        f"{self.context_length:,}",
+                        self._ineffective_compression_count,
+                    )
+                return True
             if not self.quiet_mode:
                 logger.warning(
                     "Compression skipped — last %d compressions saved <10%% each. "

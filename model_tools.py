@@ -27,6 +27,7 @@ import asyncio
 import logging
 import threading
 import time
+from collections import OrderedDict
 from typing import Dict, Any, Iterable, List, Optional, Tuple
 
 from tools.registry import discover_builtin_tools, registry
@@ -275,14 +276,34 @@ _LEGACY_TOOLSET_MAP = {
 # which bumps on register() / deregister() / register_toolset_alias(). The
 # inner check_fn TTL cache in registry.py handles environment drift (Docker
 # daemon start/stop, env var changes, etc.) on a 30 s horizon.
-_tool_defs_cache: Dict[tuple, List[Dict[str, Any]]] = {}
+#
+# BOUNDED LRU (not a plain dict): the cache key embeds ``registry._generation``
+# AND the config.yaml (mtime_ns, size) fingerprint, both of which change during
+# normal operation of a long-lived process — every ``save_config_value()``
+# (/model, /skin, tool toggles, skill install) rotates the config fingerprint,
+# and every plugin ``register()`` / ``deregister()`` bumps the generation. Each
+# entry holds a full tool-schema list (~64 KiB with 29 tools; several hundred KiB
+# with a full toolset), and ``_clear_tool_defs_cache()`` is only wired to a
+# couple of explicit invalidation hooks. An unbounded dict therefore leaked one
+# whole schema list per key rotation for the lifetime of the process — measured
+# at 6.3 MiB after 100 rotations in a minimal environment. Mirrors the eviction
+# idiom already used by ``_SKILLS_PROMPT_CACHE`` (agent/prompt_builder.py) and
+# ``_client_cache`` (agent/auxiliary_client.py).
+_TOOL_DEFS_CACHE_MAX = 16
+_tool_defs_cache: "OrderedDict[tuple, List[Dict[str, Any]]]" = OrderedDict()
+# get_tool_definitions() is called from tool-execution worker threads
+# (agent/tool_executor.py) as well as the main loop, so LRU reordering and
+# eviction must be serialised — ``move_to_end`` + ``popitem`` interleaved
+# across threads can otherwise raise KeyError.
+_tool_defs_cache_lock = threading.Lock()
 
 
 def _clear_tool_defs_cache() -> None:
     """Drop memoized get_tool_definitions() results. Called when dynamic
     schema dependencies change (e.g. discord capability cache reset,
     execute_code sandbox reconfigured)."""
-    _tool_defs_cache.clear()
+    with _tool_defs_cache_lock:
+        _tool_defs_cache.clear()
 
 
 def get_tool_definitions(
@@ -333,7 +354,10 @@ def get_tool_definitions(
             bool(os.environ.get("HERMES_KANBAN_TASK")),
             bool(skip_tool_search_assembly),
         )
-        cached = _tool_defs_cache.get(cache_key)
+        with _tool_defs_cache_lock:
+            cached = _tool_defs_cache.get(cache_key)
+            if cached is not None:
+                _tool_defs_cache.move_to_end(cache_key)
         if cached is not None:
             # Update _last_resolved_tool_names so downstream callers see
             # consistent state even on a cache hit.
@@ -352,7 +376,11 @@ def get_tool_definitions(
         # agent inits and providers that enforce unique tool names
         # (DeepSeek, Xiaomi MiMo, Moonshot Kimi) reject the request with
         # HTTP 400. Mirrors the cache-hit path above. (issue #17335)
-        _tool_defs_cache[cache_key] = result
+        with _tool_defs_cache_lock:
+            _tool_defs_cache[cache_key] = result
+            _tool_defs_cache.move_to_end(cache_key)
+            while len(_tool_defs_cache) > _TOOL_DEFS_CACHE_MAX:
+                _tool_defs_cache.popitem(last=False)
         return list(result)
     return result
 
